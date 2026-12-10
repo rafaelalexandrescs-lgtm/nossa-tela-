@@ -1,0 +1,424 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#090d19">
+<title>Nossa Tela — Compartilhe em tempo real</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+*{box-sizing:border-box}
+body{margin:0;height:100dvh;background:#313338;color:#dbdee1;font:15px/1.4 "gg sans","Noto Sans",system-ui,sans-serif}
+[hidden]{display:none!important}
+input,button{font:inherit;border:0;border-radius:4px;padding:9px 12px}
+input{background:#1e1f22;color:#dbdee1;width:100%}
+button{background:#5865f2;color:#fff;cursor:pointer}
+button.cinza{background:#4e5058}button.cinza:hover{background:#6d6f78}
+#social,#app{height:100%}
+.caixa{max-width:420px;margin:0 auto;position:relative;top:12vh;background:#2b2d31;padding:28px;border-radius:8px;display:flex;flex-direction:column;gap:12px;box-shadow:0 8px 30px #0006}
+.caixa h2{margin:0;text-align:center;color:#fff}
+#app{display:grid;grid-template-columns:72px 240px minmax(0,1fr) 220px}
+.trilho{background:#1e1f22;display:flex;flex-direction:column;align-items:center;gap:8px;padding:12px 0;overflow:auto}
+.trilho button{width:48px;height:48px;flex:none;padding:0;border-radius:50%;background:#313338;color:#dbdee1;font-weight:600;transition:.15s}
+.trilho button:hover,.trilho button.ativo{border-radius:16px;background:#5865f2;color:#fff}
+.trilho #novo,.trilho #entrarConvite{color:#23a55a;font-size:22px}.trilho #novo:hover,.trilho #entrarConvite:hover{background:#23a55a;color:#fff}
+.lateral,.membros{background:#2b2d31;display:flex;flex-direction:column;min-height:0}
+.topo{height:48px;flex:none;display:flex;align-items:center;padding:0 16px;margin:0;font-size:16px;font-weight:700;color:#f2f3f5;box-shadow:0 1px 2px #0007;white-space:nowrap;overflow:hidden}
+.rolagem{flex:1;overflow:auto;padding:8px;display:flex;flex-direction:column;gap:2px}
+.secao{font-size:12px;font-weight:700;text-transform:uppercase;color:#949ba4;margin:14px 8px 4px}
+#controles{display:flex;flex-direction:column;gap:2px}
+.rolagem button{background:transparent;color:#949ba4;text-align:left;padding:7px 8px}.rolagem button:hover{background:#35373c;color:#dbdee1}
+#chamada.vermelho{color:#f23f43}
+.usuario{background:#232428;padding:8px;display:flex;align-items:center;gap:8px}
+.usuario #eu{flex:1;min-width:0;flex-wrap:nowrap;overflow:hidden;white-space:nowrap}
+.usuario button{background:transparent;font-size:18px;padding:4px 8px}
+.chat{display:flex;flex-direction:column;min-width:0;min-height:0}
+.pessoa{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:4px 8px}
+.pessoa button{font-size:12px}
+.foto{width:32px;height:32px;border-radius:50%;background:#5865f2;color:#fff;object-fit:cover;display:grid;place-items:center;flex:none;font-weight:600}
+#telas{display:flex;gap:8px;flex-wrap:wrap;max-height:55%;overflow:auto;background:#000}
+#telas:empty{display:none}#telas figure{margin:0;padding:8px;flex:1 1 320px}#telas video{width:100%;max-height:45vh;border-radius:8px}
+#msgs{flex:1;overflow:auto;min-height:80px;padding:12px 0}
+.msg{display:flex;gap:14px;padding:8px 16px;overflow-wrap:anywhere}.msg:hover{background:#2e3035}.msg>div{min-width:0}
+.msg .foto{width:40px;height:40px}.msg b{color:#f2f3f5}.msg small{color:#949ba4;margin-left:8px}
+#enviar{display:flex;gap:8px;padding:0 16px 20px}#enviar input{background:#383a40;border-radius:8px;padding:12px 16px}
+@media(max-width:900px){#app{grid-template-columns:64px minmax(0,1fr);grid-auto-rows:auto;height:auto}.chat{height:85dvh}.lateral,.membros{grid-column:2}.trilho{grid-row:span 3}}
+</style>
+</head>
+<body>
+<div id="social">
+<form id="perfil" class="caixa" hidden>
+  <h2>Seu perfil</h2>
+  <input id="nome" placeholder="Nome" maxlength="30" required>
+  <input id="bio" placeholder="Sobre você" maxlength="150">
+  <label>Foto (até 2 MB)<input id="arquivo" type="file" accept="image/png,image/jpeg,image/webp,image/gif"></label>
+  <button>Salvar</button>
+</form>
+
+<div id="app" hidden>
+  <nav class="trilho">
+    <div id="grupos" style="display:contents"></div>
+    <button id="novo" title="Criar grupo">+</button>
+    <button id="entrarConvite" title="Entrar com convite">↪</button>
+  </nav>
+  <aside class="lateral">
+    <h3 id="titulo" class="topo">Crie ou escolha um grupo</h3>
+    <div class="rolagem">
+      <div id="controles" hidden>
+        <div class="secao">Canais de voz</div>
+        <button id="chamada">Entrar na chamada</button>
+        <button id="mic" class="cinza" hidden>Mutar</button>
+        <button id="tela" class="cinza" hidden>Compartilhar tela</button>
+        <div class="secao">Grupo</div>
+        <button id="convite" class="cinza">Copiar convite</button>
+        <button id="discord" class="cinza">Ligar ao Discord</button>
+      </div>
+      <div class="secao">Amigos</div>
+      <div id="amigos" style="display:contents"></div>
+      <button id="addAmigo">+ Adicionar amigo</button>
+      <button id="meuCodigo">Copiar meu código</button>
+    </div>
+    <div class="usuario"><div id="eu" class="pessoa"></div><button id="editar" title="Editar perfil">⚙</button></div>
+  </aside>
+  <main class="chat">
+    <div class="topo"># geral</div>
+    <div id="telas"></div>
+    <div id="msgs"></div>
+    <form id="enviar" hidden><input id="texto" maxlength="1000" placeholder="Conversar em #geral" autocomplete="off"><button>Enviar</button></form>
+  </main>
+  <aside class="membros"><div class="topo">Membros</div><div class="rolagem"><div id="membros" style="display:contents"></div></div></aside>
+</div>
+<div id="audios"></div>
+
+</div>
+<script>
+const sb = supabase.createClient('https://bnjhksckefebmswfltnm.supabase.co', 'sb_publishable_7nccUX0ROfu8wiJA8cPxzA_xhLX-dOV');
+const $ = id => document.getElementById(id);
+const el = (tag, texto, props = {}) => Object.assign(document.createElement(tag), { textContent: texto ?? '' }, props);
+const mostrar = id => ['perfil', 'app'].forEach(x => $(x).hidden = x !== id);
+const falhou = r => { if (r.error) alert(r.error.message); return r.error; };
+
+let uid, meu, grupo, canal;
+let perfis = new Map(), online = {};
+let chamada = null;           // id desta participação na chamada
+let mic = null, tela = null;
+const pares = new Map();      // id remoto -> conexão
+
+function avatar(p) {
+  return p?.foto_url ? el('img', '', { className: 'foto', src: p.foto_url, alt: '' })
+                     : el('span', (p?.nome || '?')[0].toUpperCase(), { className: 'foto' });
+}
+
+/* ---------- conta e perfil ---------- */
+async function iniciar() {
+  const { data } = await sb.auth.getSession();
+  let sessao = data.session;
+  if (!sessao) {
+    const a = await sb.auth.signInAnonymously();
+    if (falhou(a)) return;
+    sessao = a.data.session;
+  }
+  uid = sessao.user.id;
+  const r = await sb.from('perfis').select().eq('id', uid).maybeSingle();
+  if (falhou(r)) return;
+  meu = r.data;
+  if (!meu) return mostrar('perfil');
+  mostrar('app');
+  $('eu').replaceChildren(avatar(meu), el('b', meu.nome, { title: meu.bio }));
+  const convite = new URLSearchParams(location.search).get('convite');
+  let abrir;
+  if (convite) {
+    const j = await sb.rpc('entrar_grupo', { p_codigo: convite });
+    if (!falhou(j)) abrir = j.data;
+    history.replaceState(null, '', location.pathname);
+  }
+  listarGrupos(abrir);
+  listarAmigos();
+}
+
+$('editar').onclick = () => { $('nome').value = meu.nome; $('bio').value = meu.bio; mostrar('perfil'); };
+$('perfil').onsubmit = async e => {
+  e.preventDefault();
+  const dados = { id: uid, nome: $('nome').value.trim(), bio: $('bio').value.trim() };
+  if (!dados.nome) return;
+  const f = $('arquivo').files[0];
+  if (f) {
+    const caminho = `${uid}/${Date.now()}`;
+    if (falhou(await sb.storage.from('fotos').upload(caminho, f, { contentType: f.type }))) return;
+    dados.foto_url = sb.storage.from('fotos').getPublicUrl(caminho).data.publicUrl;
+  }
+  if (!falhou(await sb.from('perfis').upsert(dados))) iniciar();
+};
+
+/* ---------- amigos ---------- */
+async function copiar(texto, aviso) {
+  try { await navigator.clipboard.writeText(texto); alert(aviso); }
+  catch { prompt('Copie:', texto); }
+}
+$('meuCodigo').onclick = () => copiar(meu.codigo, 'Código copiado! Mande para o seu amigo.');
+$('addAmigo').onclick = async () => {
+  const codigo = prompt('Código do seu amigo:')?.trim();
+  if (codigo && !falhou(await sb.rpc('pedir_amizade', { p_codigo: codigo }))) { alert('Feito!'); listarAmigos(); }
+};
+async function listarAmigos() {
+  const r = await sb.from('amizades').select('de, para, aceita, remetente:perfis!amizades_de_fkey(*), destino:perfis!amizades_para_fkey(*)');
+  if (r.error) return console.error(r.error);
+  $('amigos').replaceChildren(...r.data.map(a => {
+    const p = a.de === uid ? a.destino : a.remetente;
+    const linha = el('div', '', { className: 'pessoa', title: p.bio });
+    linha.append(avatar(p), el('span', p.nome));
+    const botao = (texto, onclick) => linha.append(el('button', texto, { className: 'cinza', onclick }));
+    if (a.aceita) botao('+ grupo', async () => {
+      if (!grupo) return alert('Abra um grupo primeiro.');
+      if (!falhou(await sb.rpc('adicionar_ao_grupo', { p_grupo: grupo.id, p_amigo: p.id }))) { alert(p.nome + ' foi adicionado.'); carregarMembros(); }
+    });
+    else if (a.para === uid) botao('Aceitar', async () => {
+      if (!falhou(await sb.from('amizades').update({ aceita: true }).match({ de: a.de, para: a.para }))) listarAmigos();
+    });
+    else linha.append(el('small', 'pendente'));
+    return linha;
+  }));
+}
+setInterval(() => { if (meu) { listarAmigos(); listarGrupos(); } }, 15000);
+
+/* ---------- Discord (só envia do site para o Discord) ---------- */
+$('discord').onclick = async () => {
+  const url = prompt('Cole a URL do webhook do canal do Discord:')?.trim();
+  if (url && !falhou(await sb.from('grupo_discord').upsert({ grupo_id: grupo.id, url }))) alert('Ligado! As próximas mensagens vão aparecer no Discord.');
+};
+async function mandarDiscord(grupoId, texto) {
+  const { data } = await sb.from('grupo_discord').select('url').eq('grupo_id', grupoId).maybeSingle();
+  if (!data) return;
+  try {
+    const r = await fetch(data.url, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: meu.nome, content: texto, allowed_mentions: { parse: [] } }) });
+    if (!r.ok) console.error('Discord', r.status);
+  } catch (err) { console.error(err); }
+}
+
+/* ---------- grupos e chat ---------- */
+async function listarGrupos(abrir) {
+  const r = await sb.from('grupos').select().order('nome');
+  if (falhou(r)) return;
+  $('grupos').replaceChildren(...r.data.map(g => el('button', g.nome.slice(0, 2).toUpperCase(), { title: g.nome, id: 'g' + g.id, className: grupo?.id === g.id ? 'ativo' : '', onclick: () => abrirGrupo(g) })));
+  const g = r.data.find(x => x.id === abrir);
+  if (g) abrirGrupo(g);
+}
+$('novo').onclick = async () => {
+  const nome = prompt('Nome do grupo:')?.trim();
+  if (!nome) return;
+  const r = await sb.rpc('criar_grupo', { p_nome: nome });
+  if (!falhou(r)) listarGrupos(r.data);
+};
+$('entrarConvite').onclick = async () => {
+  const codigo = prompt('Cole o código ou o link do convite:')?.trim();
+  if (!codigo) return;
+  const r = await sb.rpc('entrar_grupo', { p_codigo: codigo.split('convite=').pop() });
+  if (!falhou(r)) listarGrupos(r.data);
+};
+$('convite').onclick = async () => {
+  const link = `${location.origin}${location.pathname}?convite=${grupo.codigo}`;
+  try { await navigator.clipboard.writeText(link); alert('Convite copiado!'); }
+  catch { prompt('Copie o convite:', link); }
+};
+
+let abertura = 0;
+async function abrirGrupo(g) {
+  const vez = ++abertura;
+  sairChamada();
+  if (canal) await sb.removeChannel(canal);
+  if (vez !== abertura) return;
+  grupo = g; online = {};
+  [...$('grupos').children].forEach(x => x.className = x.id === 'g' + g.id ? 'ativo' : '');
+  $('titulo').textContent = g.nome;
+  $('controles').hidden = $('enviar').hidden = false;
+  $('chamada').disabled = true;
+  $('msgs').replaceChildren(); $('membros').replaceChildren();
+  await sb.realtime.setAuth();
+  if (vez !== abertura) return;
+  canal = sb.channel('grupo:' + g.id, { config: { private: true, presence: { key: crypto.randomUUID() } } })
+    .on('presence', { event: 'sync' }, sincronizar)
+    .on('broadcast', { event: 'sinal' }, ({ payload }) => receberSinal(payload))
+    .on('broadcast', { event: 'msg' }, carregarMsgs)
+    .subscribe(async status => {
+      if (status === 'SUBSCRIBED') { $('chamada').disabled = false; await anunciar(); carregarMsgs(); carregarMembros(); }
+    });
+}
+
+async function carregarMembros() {
+  const g = grupo.id;
+  const r = await sb.from('membros').select('perfis(*)').eq('grupo_id', g);
+  if (falhou(r) || g !== grupo.id) return;
+  perfis = new Map(r.data.map(m => [m.perfis.id, m.perfis]));
+  desenharMembros();
+}
+function desenharMembros() {
+  const estados = Object.values(online).map(m => m.at(-1));
+  $('membros').replaceChildren(...[...perfis.values()].map(p => {
+    const meus = estados.filter(s => s.uid === p.id);
+    const icone = meus.some(s => s.tela) ? ' 🖥️' : meus.some(s => s.call) ? ' 🔊' : meus.length ? ' 🟢' : ' ⚪';
+    const linha = el('div', '', { className: 'pessoa', title: p.bio });
+    linha.append(avatar(p), el('span', p.nome + icone));
+    return linha;
+  }));
+}
+
+async function carregarMsgs() {
+  const g = grupo.id;
+  const r = await sb.from('mensagens').select('texto, criada_em, perfis(nome, foto_url)').eq('grupo_id', g).order('id', { ascending: false }).limit(100);
+  if (falhou(r) || g !== grupo.id) return;
+  $('msgs').replaceChildren(...r.data.reverse().map(m => {
+    const linha = el('div', '', { className: 'msg' }), corpo = el('div');
+    const hora = new Date(m.criada_em).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+    corpo.append(el('b', m.perfis?.nome || 'Ex-membro'), el('small', hora), el('div', m.texto));
+    linha.append(avatar(m.perfis), corpo); return linha;
+  }));
+  $('msgs').scrollTop = $('msgs').scrollHeight;
+}
+$('enviar').onsubmit = async e => {
+  e.preventDefault();
+  const texto = $('texto').value.trim();
+  if (!texto) return;
+  const destino = grupo.id;
+  if (falhou(await sb.from('mensagens').insert({ grupo_id: destino, texto }))) return;
+  mandarDiscord(destino, texto);
+  $('texto').value = '';
+  canal.send({ type: 'broadcast', event: 'msg', payload: {} });
+  carregarMsgs();
+};
+
+/* ---------- chamada e tela (WebRTC) ---------- */
+const anunciar = () => canal?.track({ uid, call: chamada, tela: !!tela });
+
+function sincronizar() {
+  online = canal.presenceState();
+  const estados = Object.values(online).map(m => m.at(-1));
+  if (estados.some(s => !perfis.has(s.uid))) carregarMembros(); else desenharMembros();
+  if (!chamada) return;
+  const ativos = new Set(estados.map(s => s.call).filter(c => c && c !== chamada));
+  ativos.forEach(id => criarPar(id).visto = true);
+  pares.forEach((par, id) => { if (par.visto && !ativos.has(id)) fecharPar(id); });
+}
+
+const sinal = (para, dados) => canal.send({ type: 'broadcast', event: 'sinal', payload: { de: chamada, para, ...dados } });
+
+function criarPar(id) {
+  if (pares.has(id)) return pares.get(id);
+  const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
+  const par = { pc, oferecendo: false, ignorar: false, educado: chamada > id, fila: Promise.resolve(), midias: [], envios: [] };
+  pares.set(id, par);
+  pc.onicecandidate = e => e.candidate && sinal(id, { candidato: e.candidate });
+  pc.onnegotiationneeded = async () => {
+    try { par.oferecendo = true; await pc.setLocalDescription(); sinal(id, { descricao: pc.localDescription }); }
+    catch (err) { console.error(err); }
+    finally { par.oferecendo = false; }
+  };
+  pc.ontrack = ({ track, streams: [stream] }) => {
+    const video = track.kind === 'video';
+    const midia = el(video ? 'video' : 'audio', '', { autoplay: true, playsInline: true, controls: video, muted: video });
+    midia.srcObject = new MediaStream([track]);
+    const caixa = video ? el('figure') : midia;
+    if (video) {
+      const s = Object.values(online).map(m => m.at(-1)).find(x => x.call === id);
+      caixa.append(midia, el('figcaption', 'Tela de ' + (perfis.get(s?.uid)?.nome || 'amigo')));
+    }
+    $(video ? 'telas' : 'audios').append(caixa);
+    par.midias.push(caixa);
+    stream.addEventListener('removetrack', e => { if (e.track === track) caixa.remove(); });
+  };
+  pc.createDataChannel('base');   // garante a conexão mesmo sem microfone
+  if (mic) pc.addTrack(mic.getTracks()[0], mic);
+  if (tela) par.envios = tela.getTracks().map(t => pc.addTrack(t, tela));
+  return par;
+}
+
+function receberSinal({ de, para, descricao, candidato }) {
+  if (!chamada || para !== chamada) return;
+  const par = criarPar(de), { pc } = par;
+  par.fila = par.fila.then(async () => {
+    if (descricao) {
+      const colisao = descricao.type === 'offer' && (par.oferecendo || pc.signalingState !== 'stable');
+      par.ignorar = !par.educado && colisao;
+      if (par.ignorar) return;
+      await pc.setRemoteDescription(descricao);
+      if (descricao.type === 'offer') { await pc.setLocalDescription(); sinal(de, { descricao: pc.localDescription }); }
+    } else if (candidato) {
+      try { await pc.addIceCandidate(candidato); } catch (err) { if (!par.ignorar) throw err; }
+    }
+  }).catch(console.error);
+}
+
+function fecharPar(id) {
+  const par = pares.get(id);
+  par.pc.close();
+  par.midias.forEach(m => m.remove());
+  pares.delete(id);
+}
+
+function pararTela() {
+  if (!tela) return;
+  tela.getTracks().forEach(t => t.stop());
+  tela = null;
+  pares.forEach(par => { par.envios.forEach(s => par.pc.removeTrack(s)); par.envios = []; });
+  $('telas').querySelector('.minha')?.remove();
+  $('tela').textContent = 'Compartilhar tela';
+}
+
+function sairChamada() {
+  pararTela();
+  [...pares.keys()].forEach(fecharPar);
+  mic?.getTracks().forEach(t => t.stop());
+  mic = chamada = null;
+  $('chamada').textContent = 'Entrar na chamada';
+  $('chamada').className = '';
+  $('mic').hidden = $('tela').hidden = true;
+}
+
+$('chamada').onclick = async () => {
+  if (chamada) { sairChamada(); anunciar(); return; }
+  const vez = abertura;
+  $('chamada').disabled = true;
+  let audio = null;
+  try { audio = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+  catch { alert('Sem microfone: você vai entrar só para ouvir e assistir.'); }
+  $('chamada').disabled = false;
+  if (vez !== abertura) { audio?.getTracks().forEach(t => t.stop()); return; }
+  mic = audio;
+  chamada = crypto.randomUUID();
+  $('chamada').textContent = 'Sair da chamada';
+  $('chamada').className = 'vermelho';
+  $('mic').hidden = !mic; $('mic').textContent = 'Mutar';
+  $('tela').hidden = !navigator.mediaDevices.getDisplayMedia;
+  await anunciar();
+  sincronizar();
+};
+
+$('mic').onclick = () => {
+  const t = mic.getTracks()[0];
+  t.enabled = !t.enabled;
+  $('mic').textContent = t.enabled ? 'Mutar' : 'Desmutar';
+};
+
+$('tela').onclick = async () => {
+  if (tela) { pararTela(); anunciar(); return; }
+  const sessao = chamada;
+  let s;
+  try { s = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true }); } catch { return; }
+  if (sessao !== chamada || tela) { s.getTracks().forEach(t => t.stop()); return; }
+  tela = s;
+  pares.forEach(par => par.envios = s.getTracks().map(t => par.pc.addTrack(t, s)));
+  const caixa = el('figure', '', { className: 'minha' });
+  const v = el('video', '', { autoplay: true, muted: true, playsInline: true });
+  v.srcObject = s;
+  caixa.append(v, el('figcaption', 'Sua tela'));
+  $('telas').append(caixa);
+  s.getVideoTracks()[0].onended = () => { pararTela(); anunciar(); };
+  $('tela').textContent = 'Parar de compartilhar';
+  anunciar();
+};
+
+iniciar();
+if (new URLSearchParams(location.search).has('convite')) aba(true);
+</script>
+</body>
+</html>
