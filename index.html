@@ -43,6 +43,9 @@ button.cinza{background:#4e5058}button.cinza:hover{background:#6d6f78}
 .msg .foto{width:40px;height:40px}.msg b{color:#f2f3f5}.msg small{color:#949ba4;margin-left:8px}
 #enviar{display:flex;gap:8px;padding:0 16px 20px}#enviar input{background:#383a40;border-radius:8px;padding:12px 16px}
 @media(max-width:900px){#app{grid-template-columns:64px minmax(0,1fr);grid-auto-rows:auto;height:auto}.chat{height:85dvh}.lateral,.membros{grid-column:2}.trilho{grid-row:span 3}}
+.rolagem button.canal.ativo,.rolagem button.voz.ativo{background:#404249;color:#fff}
+.nasala{padding-left:24px}.nasala .foto{width:24px;height:24px;font-size:12px}
+.msg a{color:#00a8fc}
 </style>
 </head>
 <body>
@@ -65,8 +68,15 @@ button.cinza{background:#4e5058}button.cinza:hover{background:#6d6f78}
     <h3 id="titulo" class="topo">Crie ou escolha um grupo</h3>
     <div class="rolagem">
       <div id="controles" hidden>
+        <div class="secao">Canais de texto</div>
+        <button class="canal" data-canal="regras"># regras</button>
+        <button class="canal ativo" data-canal="geral"># geral</button>
+        <button class="canal" data-canal="avisa"># avisa</button>
+        <button class="canal" data-canal="link"># link</button>
         <div class="secao">Canais de voz</div>
-        <button id="chamada">Entrar na chamada</button>
+        <button class="voz" data-sala="1">🔊 VOZ</button><div class="nasala" id="sala1"></div>
+        <button class="voz" data-sala="2">🔊 VOZ 2</button><div class="nasala" id="sala2"></div>
+        <button id="chamada" class="vermelho" hidden>Sair da chamada</button>
         <button id="mic" class="cinza" hidden>Mutar</button>
         <button id="tela" class="cinza" hidden>Compartilhar tela</button>
         <div class="secao">Grupo</div>
@@ -81,7 +91,7 @@ button.cinza{background:#4e5058}button.cinza:hover{background:#6d6f78}
     <div class="usuario"><div id="eu" class="pessoa"></div><button id="editar" title="Editar perfil">⚙</button></div>
   </aside>
   <main class="chat">
-    <div class="topo"># geral</div>
+    <div class="topo" id="nomeCanal"># geral</div>
     <div id="telas"></div>
     <div id="msgs"></div>
     <form id="enviar" hidden><input id="texto" maxlength="1000" placeholder="Conversar em #geral" autocomplete="off"><button>Enviar</button></form>
@@ -102,6 +112,7 @@ let uid, meu, grupo, canal;
 let perfis = new Map(), online = {};
 let chamada = null;           // id desta participação na chamada
 let mic = null, tela = null;
+let canalTexto = 'geral', sala = null;
 const pares = new Map();      // id remoto -> conexão
 
 function avatar(p) {
@@ -222,7 +233,7 @@ $('convite').onclick = async () => {
   catch { prompt('Copie o convite:', link); }
 };
 
-let abertura = 0;
+let abertura = 0, inscrito = false;
 async function abrirGrupo(g) {
   const vez = ++abertura;
   sairChamada();
@@ -232,8 +243,9 @@ async function abrirGrupo(g) {
   [...$('grupos').children].forEach(x => x.className = x.id === 'g' + g.id ? 'ativo' : '');
   $('titulo').textContent = g.nome;
   $('controles').hidden = $('enviar').hidden = false;
-  $('chamada').disabled = true;
-  $('msgs').replaceChildren(); $('membros').replaceChildren();
+  $('membros').replaceChildren(); $('sala1').replaceChildren(); $('sala2').replaceChildren();
+  escolherCanal('geral'); $('msgs').replaceChildren();
+  inscrito = false;
   await sb.realtime.setAuth();
   if (vez !== abertura) return;
   canal = sb.channel('grupo:' + g.id, { config: { private: true, presence: { key: crypto.randomUUID() } } })
@@ -241,7 +253,7 @@ async function abrirGrupo(g) {
     .on('broadcast', { event: 'sinal' }, ({ payload }) => receberSinal(payload))
     .on('broadcast', { event: 'msg' }, carregarMsgs)
     .subscribe(async status => {
-      if (status === 'SUBSCRIBED') { $('chamada').disabled = false; await anunciar(); carregarMsgs(); carregarMembros(); }
+      if (status === 'SUBSCRIBED') { inscrito = true; await anunciar(); carregarMsgs(); carregarMembros(); puxarDiscord(); }
     });
 }
 
@@ -254,6 +266,11 @@ async function carregarMembros() {
 }
 function desenharMembros() {
   const estados = Object.values(online).map(m => m.at(-1));
+  for (const n of ['1', '2']) $('sala' + n).replaceChildren(...estados.filter(s => s.call && s.sala === n).map(s => {
+    const p = perfis.get(s.uid), linha = el('div', '', { className: 'pessoa' });
+    linha.append(avatar(p), el('span', (p?.nome || 'amigo') + (s.tela ? ' 🖥️' : '')));
+    return linha;
+  }));
   $('membros').replaceChildren(...[...perfis.values()].map(p => {
     const meus = estados.filter(s => s.uid === p.id);
     const icone = meus.some(s => s.tela) ? ' 🖥️' : meus.some(s => s.call) ? ' 🔊' : meus.length ? ' 🟢' : ' ⚪';
@@ -263,14 +280,47 @@ function desenharMembros() {
   }));
 }
 
-async function carregarMsgs() {
+let doDiscord = { grupo: null, lista: [] }, avisoDiscord = '', desenhado = '';
+async function puxarDiscord() {
+  if (!grupo || document.hidden) return;
   const g = grupo.id;
-  const r = await sb.from('mensagens').select('texto, criada_em, perfis(nome, foto_url)').eq('grupo_id', g).order('id', { ascending: false }).limit(100);
-  if (falhou(r) || g !== grupo.id) return;
-  $('msgs').replaceChildren(...r.data.reverse().map(m => {
+  const { data, error } = await sb.functions.invoke('discord-ler', { body: { grupo_id: g } });
+  if (error || g !== grupo.id) return;
+  avisoDiscord = data.erro || '';
+  $('texto').placeholder = avisoDiscord ? 'Discord: ' + avisoDiscord : 'Conversar em #' + canalTexto;
+  if (!avisoDiscord) doDiscord = { grupo: g, lista: data.mensagens };
+  carregarMsgs();
+}
+setInterval(puxarDiscord, 5000);
+
+function comLinks(texto) {
+  const d = el('div');
+  d.append(...texto.split(/(https?:\/\/\S+)/).map((t, i) => i % 2 ? el('a', t, { href: t, target: '_blank', rel: 'noopener noreferrer' }) : t));
+  return d;
+}
+function escolherCanal(c) {
+  canalTexto = c;
+  document.querySelectorAll('.canal').forEach(b => b.classList.toggle('ativo', b.dataset.canal === c));
+  $('nomeCanal').textContent = '# ' + c;
+  $('texto').placeholder = 'Conversar em #' + c;
+  $('msgs').replaceChildren();
+  if (grupo) carregarMsgs();
+}
+document.querySelectorAll('.canal').forEach(b => b.onclick = () => escolherCanal(b.dataset.canal));
+
+async function carregarMsgs() {
+  const g = grupo.id, c = canalTexto;
+  const r = await sb.from('mensagens').select('texto, criada_em, perfis(nome, foto_url)').eq('grupo_id', g).eq('canal', c).order('id', { ascending: false }).limit(100);
+  if (falhou(r) || g !== grupo.id || c !== canalTexto) return;
+  const todas = [...r.data, ...(c === 'geral' && doDiscord.grupo === g ? doDiscord.lista : [])]
+    .sort((a, b) => new Date(a.criada_em) - new Date(b.criada_em));
+  const marca = g + c + JSON.stringify(todas);
+  if (marca === desenhado && $('msgs').childElementCount) return;
+  desenhado = marca;
+  $('msgs').replaceChildren(...todas.map(m => {
     const linha = el('div', '', { className: 'msg' }), corpo = el('div');
     const hora = new Date(m.criada_em).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
-    corpo.append(el('b', m.perfis?.nome || 'Ex-membro'), el('small', hora), el('div', m.texto));
+    corpo.append(el('b', m.perfis?.nome || 'Ex-membro'), el('small', hora), comLinks(m.texto));
     linha.append(avatar(m.perfis), corpo); return linha;
   }));
   $('msgs').scrollTop = $('msgs').scrollHeight;
@@ -280,22 +330,22 @@ $('enviar').onsubmit = async e => {
   const texto = $('texto').value.trim();
   if (!texto) return;
   const destino = grupo.id;
-  if (falhou(await sb.from('mensagens').insert({ grupo_id: destino, texto }))) return;
-  mandarDiscord(destino, texto);
+  if (falhou(await sb.from('mensagens').insert({ grupo_id: destino, texto, canal: canalTexto }))) return;
+  if (canalTexto === 'geral') mandarDiscord(destino, texto);
   $('texto').value = '';
   canal.send({ type: 'broadcast', event: 'msg', payload: {} });
   carregarMsgs();
 };
 
 /* ---------- chamada e tela (WebRTC) ---------- */
-const anunciar = () => canal?.track({ uid, call: chamada, tela: !!tela });
+const anunciar = () => canal?.track({ uid, call: chamada, sala, tela: !!tela });
 
 function sincronizar() {
   online = canal.presenceState();
   const estados = Object.values(online).map(m => m.at(-1));
   if (estados.some(s => !perfis.has(s.uid))) carregarMembros(); else desenharMembros();
   if (!chamada) return;
-  const ativos = new Set(estados.map(s => s.call).filter(c => c && c !== chamada));
+  const ativos = new Set(estados.filter(s => s.sala === sala).map(s => s.call).filter(c => c && c !== chamada));
   ativos.forEach(id => criarPar(id).visto = true);
   pares.forEach((par, id) => { if (par.visto && !ativos.has(id)) fecharPar(id); });
 }
@@ -368,30 +418,34 @@ function sairChamada() {
   pararTela();
   [...pares.keys()].forEach(fecharPar);
   mic?.getTracks().forEach(t => t.stop());
-  mic = chamada = null;
-  $('chamada').textContent = 'Entrar na chamada';
-  $('chamada').className = '';
-  $('mic').hidden = $('tela').hidden = true;
+  mic = chamada = sala = null;
+  document.querySelectorAll('.voz').forEach(b => b.classList.remove('ativo'));
+  $('chamada').hidden = $('mic').hidden = $('tela').hidden = true;
 }
 
-$('chamada').onclick = async () => {
-  if (chamada) { sairChamada(); anunciar(); return; }
+let entrando = false;
+async function entrar(n) {
+  if (!inscrito || entrando || sala === n) return;
+  entrando = true;
+  if (chamada) { sairChamada(); await anunciar(); }
   const vez = abertura;
-  $('chamada').disabled = true;
   let audio = null;
   try { audio = await navigator.mediaDevices.getUserMedia({ audio: true }); }
   catch { alert('Sem microfone: você vai entrar só para ouvir e assistir.'); }
-  $('chamada').disabled = false;
+  entrando = false;
   if (vez !== abertura) { audio?.getTracks().forEach(t => t.stop()); return; }
   mic = audio;
+  sala = n;
   chamada = crypto.randomUUID();
-  $('chamada').textContent = 'Sair da chamada';
-  $('chamada').className = 'vermelho';
+  document.querySelectorAll('.voz').forEach(b => b.classList.toggle('ativo', b.dataset.sala === n));
+  $('chamada').hidden = false;
   $('mic').hidden = !mic; $('mic').textContent = 'Mutar';
   $('tela').hidden = !navigator.mediaDevices.getDisplayMedia;
   await anunciar();
   sincronizar();
-};
+}
+document.querySelectorAll('.voz').forEach(b => b.onclick = () => entrar(b.dataset.sala));
+$('chamada').onclick = () => { sairChamada(); anunciar(); };
 
 $('mic').onclick = () => {
   const t = mic.getTracks()[0];
